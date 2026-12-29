@@ -3,14 +3,13 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Automatically rebuilds the FlipStrike scene & assets once in Edit Mode whenever
-/// sprites are mis-imported or the upgraded sporty Google Fonts / Level Complete UI
-/// haven't been baked into the scene yet.
+/// Automatically ensures essential UI/TMP/Water shaders are included in WebGL builds
+/// (prevents pink/magenta #FF00FF missing-shader boxes on WebGL / itch.io).
 /// </summary>
 [InitializeOnLoad]
 public static class FlipStrikeAutoFix
 {
-    private const string RepairVersionKey = "FlipStrike_BuildVersion_v5_SportyCompetitive";
+    private const string RepairVersionKey = "FlipStrike_BuildVersion_v6_WebGLShaderFix";
 
     static FlipStrikeAutoFix()
     {
@@ -32,6 +31,9 @@ public static class FlipStrikeAutoFix
         if (EditorApplication.isPlayingOrWillChangePlaymode) return;
         if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
+        // Always verify essential shaders are in GraphicsSettings -> Always Included Shaders
+        FlipStrikeBuilder.EnsureEssentialShadersIncluded();
+
         var imp = AssetImporter.GetAtPath("Assets/Art/Target_Bullseye.png") as TextureImporter;
         bool badMode = imp != null && imp.spriteImportMode != SpriteImportMode.Single;
 
@@ -43,14 +45,16 @@ public static class FlipStrikeAutoFix
             if (img != null && img.sprite == null) missingSceneSprite = true;
         }
 
-        bool needsUiUpgrade = !EditorPrefs.GetBool(RepairVersionKey, false);
+        if (badMode || missingSceneSprite)
+        {
+            Debug.Log("[FlipStrikeAutoFix] Rebuilding scene & assets cleanly...");
+            FlipStrikeBuilder.BuildProject();
+        }
 
-        if (badMode || missingSceneSprite || needsUiUpgrade)
+        if (!EditorPrefs.GetBool(RepairVersionKey, false))
         {
             EditorPrefs.SetBool(RepairVersionKey, true);
-            Debug.Log("[FlipStrikeAutoFix] Applying upgraded sporty Google Fonts + redesigned Level Complete UI...");
-            FlipStrikeBuilder.BuildProject();
-            Debug.Log("[FlipStrikeAutoFix] DONE! Upgraded Russo One & Barlow Condensed fonts and Level Complete UI are live. Press Play!");
+            Debug.Log("[FlipStrikeAutoFix] v6 WebGL shader fix applied (UI/Default + Sprites/Default + TMP added to AlwaysIncludedShaders). Ready to rebuild WebGL!");
         }
     }
 }

@@ -28,6 +28,7 @@ public static class FlipStrikeBuilder
         EnsureFolder(SceneDir);
 
         ConfigureProjectSettings();
+        EnsureEssentialShadersIncluded();
         GenerateAllSprites();
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -605,6 +606,7 @@ public static class FlipStrikeBuilder
     [MenuItem("FlipStrike/2. Build WebGL (1920x1080)")]
     public static void BuildWebGL()
     {
+        EnsureEssentialShadersIncluded();
         EnsureFolder("Builds");
         BuildPlayerOptions opts = new BuildPlayerOptions
         {
@@ -619,7 +621,197 @@ public static class FlipStrikeBuilder
         if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
         {
             EditorApplication.Exit(1);
+            return;
         }
+        WriteResponsiveIndexHtml();
+    }
+
+    public static void EnsureEssentialShadersIncluded()
+    {
+        var graphicsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+        if (graphicsAssets == null || graphicsAssets.Length == 0) return;
+
+        SerializedObject so = new SerializedObject(graphicsAssets[0]);
+        SerializedProperty list = so.FindProperty("m_AlwaysIncludedShaders");
+        if (list == null) return;
+
+        string[] requiredShaders =
+        {
+            "UI/Default",
+            "UI/DefaultETC1",
+            "Sprites/Default",
+            "FlipStrike/SportyWater",
+            "TextMeshPro/Distance Field",
+            "TextMeshPro/Mobile/Distance Field"
+        };
+
+        bool changed = false;
+        foreach (string shaderName in requiredShaders)
+        {
+            Shader s = Shader.Find(shaderName);
+            if (s == null)
+            {
+                Debug.LogWarning("[FlipStrikeBuilder] Shader not found: " + shaderName);
+                continue;
+            }
+            bool exists = false;
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                if (list.GetArrayElementAtIndex(i).objectReferenceValue == s)
+                {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists)
+            {
+                int idx = list.arraySize;
+                list.InsertArrayElementAtIndex(idx);
+                list.GetArrayElementAtIndex(idx).objectReferenceValue = s;
+                changed = true;
+                Debug.Log("[FlipStrikeBuilder] Added shader to AlwaysIncludedShaders: " + shaderName);
+            }
+        }
+
+        if (changed)
+        {
+            so.ApplyModifiedPropertiesWithoutUndo();
+            AssetDatabase.SaveAssets();
+        }
+    }
+
+    private static void WriteResponsiveIndexHtml()
+    {
+        string htmlPath = Path.Combine(WebGLOutDir, "index.html");
+        string html = @"<!DOCTYPE html>
+<html lang=""en-us"">
+  <head>
+    <meta charset=""utf-8"">
+    <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
+    <title>Flip Strike</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #04152c;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: 'Segoe UI', Arial, sans-serif;
+      }
+      #unity-container {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #unity-canvas {
+        width: 100%;
+        height: 100%;
+        max-width: 177.7778vh;
+        max-height: 56.25vw;
+        display: block;
+        background: #05264f;
+      }
+      #unity-loading-bar {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(180deg, #062850 0%, #04162d 100%);
+        color: #ffffff;
+        z-index: 10;
+      }
+      #loading-title {
+        font-size: clamp(22px, 4vw, 44px);
+        font-weight: 800;
+        letter-spacing: 3px;
+        margin-bottom: 14px;
+        color: #ffd42e;
+      }
+      #progress-wrap {
+        width: min(320px, 60vw);
+        height: 12px;
+        border-radius: 999px;
+        background: rgba(255,255,255,0.16);
+        overflow: hidden;
+      }
+      #progress-fill {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #1ad66e, #2cd6ff);
+        transition: width 0.1s linear;
+      }
+      #fs-btn {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        z-index: 5;
+        background: rgba(5, 22, 46, 0.72);
+        color: #fff;
+        border: 1px solid rgba(44, 214, 255, 0.45);
+        border-radius: 6px;
+        padding: 4px 9px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        opacity: 0.75;
+      }
+      #fs-btn:hover { opacity: 1; background: rgba(10, 42, 82, 0.92); }
+    </style>
+  </head>
+  <body>
+    <div id=""unity-container"">
+      <canvas id=""unity-canvas"" width=""1920"" height=""1080"" tabindex=""-1""></canvas>
+      <div id=""unity-loading-bar"">
+        <div id=""loading-title"">FLIP STRIKE</div>
+        <div id=""progress-wrap""><div id=""progress-fill""></div></div>
+      </div>
+      <button id=""fs-btn"" title=""Fullscreen"">FULLSCREEN</button>
+    </div>
+    <script>
+      var canvas = document.querySelector('#unity-canvas');
+      var loadingBar = document.querySelector('#unity-loading-bar');
+      var progressFill = document.querySelector('#progress-fill');
+      var fsBtn = document.querySelector('#fs-btn');
+
+      var loaderUrl = 'Build/WebGL.loader.js';
+      var config = {
+        arguments: [],
+        dataUrl: 'Build/WebGL.data',
+        frameworkUrl: 'Build/WebGL.framework.js',
+        codeUrl: 'Build/WebGL.wasm',
+        streamingAssetsUrl: 'StreamingAssets',
+        companyName: 'FlipStrike',
+        productName: 'Flip Strike',
+        productVersion: '1.0',
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
+      };
+
+      var script = document.createElement('script');
+      script.src = loaderUrl;
+      script.onload = function() {
+        createUnityInstance(canvas, config, function(progress) {
+          progressFill.style.width = (100 * progress) + '%';
+        }).then(function(unityInstance) {
+          loadingBar.style.display = 'none';
+          fsBtn.onclick = function() { unityInstance.SetFullscreen(1); };
+        }).catch(function(message) {
+          console.error(message);
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>";
+        File.WriteAllText(htmlPath, html);
+        Debug.Log("[FlipStrikeBuilder] Wrote responsive 16:9 WebGL index.html");
     }
 
     private static void ConfigureProjectSettings()
